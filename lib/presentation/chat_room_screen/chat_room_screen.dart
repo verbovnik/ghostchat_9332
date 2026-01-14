@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sizer/sizer.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/app_export.dart';
+import '../../providers/chat_provider.dart';
+import '../../providers/app_state_provider.dart';
 import '../../widgets/scan_lines_widget.dart';
 import '../../widgets/terminal_glow_widget.dart';
 import './widgets/connection_status_widget.dart';
@@ -26,71 +29,39 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
   final FocusNode _messageFocusNode = FocusNode();
 
   Timer? _typingTimer;
-  Timer? _roomTimer;
   Timer? _blinkTimer;
 
   bool _isTyping = false;
-  final bool _isConnected = true;
   bool _showCursor = true;
-  final int _participantCount = 5;
-  final String _roomId = "ABC123";
-  int _remainingTime = 1800; // 30 minutes in seconds
   int _characterCount = 0;
-  final int _maxCharacters = 280;
-
-  // Mock messages data
-  final List<Map<String, dynamic>> _messages = [
-    {
-      "id": 1,
-      "content":
-          "Welcome to the anonymous chat room. All messages are ephemeral.",
-      "timestamp": DateTime.now().subtract(Duration(minutes: 15)),
-      "isSystem": true,
-    },
-    {
-      "id": 2,
-      "content": "Hey everyone, glad to be here!",
-      "timestamp": DateTime.now().subtract(Duration(minutes: 12)),
-      "isSystem": false,
-    },
-    {
-      "id": 3,
-      "content": "This terminal interface is pretty cool",
-      "timestamp": DateTime.now().subtract(Duration(minutes: 8)),
-      "isSystem": false,
-    },
-    {
-      "id": 4,
-      "content": "Anyone working on interesting projects?",
-      "timestamp": DateTime.now().subtract(Duration(minutes: 5)),
-      "isSystem": false,
-    },
-    {
-      "id": 5,
-      "content": "Just exploring anonymous communication platforms",
-      "timestamp": DateTime.now().subtract(Duration(minutes: 2)),
-      "isSystem": false,
-    },
-  ];
-
-  final List<String> _typingUsers = ["ANONYMOUS_USER_1", "ANONYMOUS_USER_2"];
+  final int _maxCharacters = 500;
 
   @override
   void initState() {
     super.initState();
     _startBlinkingCursor();
-    _startRoomTimer();
     _messageController.addListener(_onMessageChanged);
+
+    // Scroll to bottom when new messages arrive
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollToBottom();
+    });
   }
 
   @override
   void dispose() {
     _typingTimer?.cancel();
-    _roomTimer?.cancel();
     _blinkTimer?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _messageFocusNode.dispose();
+
+    // Leave room when disposing
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final chatProvider = context.read<ChatProvider>();
+      chatProvider.leaveRoom();
+    });
+
     super.dispose();
   }
 
@@ -104,58 +75,48 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     });
   }
 
-  void _startRoomTimer() {
-    _roomTimer = Timer.periodic(Duration(seconds: 1), (timer) {
-      if (mounted && _remainingTime > 0) {
-        setState(() {
-          _remainingTime--;
-        });
-      } else {
-        timer.cancel();
-      }
-    });
-  }
-
   void _onMessageChanged() {
     setState(() {
       _characterCount = _messageController.text.length;
     });
 
+    final chatProvider = Provider.of<ChatProvider>(context, listen: false);
+
+    // Update typing indicator
     if (!_isTyping && _messageController.text.isNotEmpty) {
       setState(() {
         _isTyping = true;
       });
+      chatProvider.setTyping(true);
     }
 
     _typingTimer?.cancel();
-    _typingTimer = Timer(Duration(seconds: 2), () {
+    _typingTimer = Timer(const Duration(seconds: 2), () {
       if (mounted) {
         setState(() {
           _isTyping = false;
         });
+        chatProvider.setTyping(false);
       }
     });
   }
 
   void _sendMessage() {
-    if (_messageController.text.trim().isNotEmpty) {
-      HapticFeedback.lightImpact();
+    if (_messageController.text.trim().isEmpty) return;
 
-      setState(() {
-        _messages.add({
-          "id": _messages.length + 1,
-          "content": _messageController.text.trim(),
-          "timestamp": DateTime.now(),
-          "isSystem": false,
-          "isOwn": true,
-        });
-        _messageController.clear();
-        _characterCount = 0;
-        _isTyping = false;
-      });
+    HapticFeedback.lightImpact();
 
-      _scrollToBottom();
-    }
+    final chatProvider = Provider.of<ChatProvider>(context, listen: false);
+    chatProvider.sendMessage(_messageController.text.trim());
+
+    setState(() {
+      _messageController.clear();
+      _characterCount = 0;
+      _isTyping = false;
+    });
+
+    chatProvider.setTyping(false);
+    _scrollToBottom();
   }
 
   void _scrollToBottom() {

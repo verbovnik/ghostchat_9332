@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sizer/sizer.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/app_export.dart';
 import '../../theme/app_theme.dart';
+import '../../providers/app_state_provider.dart';
 import './widgets/connect_button_widget.dart';
 import './widgets/loading_indicator_widget.dart';
 import './widgets/nickname_input_widget.dart';
@@ -112,17 +114,36 @@ class _NicknameEntryScreenState extends State<NicknameEntryScreen>
 
     _loadingAnimationController.repeat();
 
-    // Simulate connection process
-    await Future.delayed(const Duration(seconds: 2));
+    try {
+      // Connect to backend with nickname
+      final appState = Provider.of<AppStateProvider>(context, listen: false);
+      final success = await appState.setNickname(_nickname.trim());
 
-    if (mounted) {
-      _loadingAnimationController.stop();
+      if (mounted) {
+        _loadingAnimationController.stop();
 
-      // Success haptic feedback
-      HapticFeedback.mediumImpact();
+        if (success) {
+          // Success haptic feedback
+          HapticFeedback.mediumImpact();
 
-      // Navigate to chat room list
-      Navigator.pushReplacementNamed(context, '/chat-room-list-screen');
+          // Navigate to chat room list
+          Navigator.pushReplacementNamed(context, '/chat-room-list-screen');
+        } else {
+          // Error - show message
+          setState(() {
+            _isLoading = false;
+            _errorMessage = appState.errorMessage ?? 'CONNECTION FAILED';
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        _loadingAnimationController.stop();
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'ERROR: CONNECTION FAILED';
+        });
+      }
     }
   }
 

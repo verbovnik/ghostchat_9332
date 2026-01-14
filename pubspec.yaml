@@ -16,6 +16,7 @@ dependencies:
   fl_chart: ^0.65.0
   google_fonts: ^6.1.0
   web_socket_channel: ^2.4.0
+  provider: ^6.1.1
   web: any
 dev_dependencies: 
   flutter_test: 
