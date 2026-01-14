@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sizer/sizer.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/app_export.dart';
+import '../../providers/chat_provider.dart';
 import './widgets/recent_room_item_widget.dart';
 import './widgets/terminal_input_field_widget.dart';
 
@@ -124,59 +126,54 @@ class _JoinRoomModalState extends State<JoinRoomModal> {
       _errorMessage = '';
     });
 
-    // Simulate server verification
-    await Future.delayed(const Duration(seconds: 2));
-
-    if (mounted) {
-      // Mock server responses
+    try {
+      final chatProvider = Provider.of<ChatProvider>(context, listen: false);
       final roomId = _roomIdController.text.trim().toUpperCase();
 
-      // Simulate different error scenarios
-      if (roomId == 'NOTFOUND') {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'ERROR: ROOM_NOT_FOUND';
-        });
-        return;
-      } else if (roomId == 'FULL123') {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'ERROR: ROOM_CAPACITY_EXCEEDED';
-        });
-        return;
-      } else if (roomId.length < 6) {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'ERROR: INVALID_ROOM_ID';
-        });
-        return;
-      }
+      // Try to join the room
+      final success = await chatProvider.joinRoom(roomId);
 
-      // Success case
-      setState(() {
-        _isLoading = false;
-      });
-
-      // Show success message briefly
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'CONNECTION_ESTABLISHED',
-            style: AppTheme.terminalTheme.textTheme.bodyMedium,
-          ),
-          backgroundColor: AppTheme.backgroundTerminal,
-          duration: const Duration(seconds: 1),
-        ),
-      );
-
-      // Navigate to chat room
-      await Future.delayed(const Duration(seconds: 1));
       if (mounted) {
-        Navigator.pushReplacementNamed(
-          context,
-          '/chat-room-screen',
-          arguments: {'roomId': roomId},
-        );
+        if (success) {
+          setState(() {
+            _isLoading = false;
+          });
+
+          // Show success message briefly
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'CONNECTION_ESTABLISHED',
+                style: AppTheme.terminalTheme.textTheme.bodyMedium,
+              ),
+              backgroundColor: AppTheme.backgroundTerminal,
+              duration: const Duration(seconds: 1),
+            ),
+          );
+
+          // Navigate to chat room
+          await Future.delayed(const Duration(seconds: 1));
+          if (mounted) {
+            Navigator.pushReplacementNamed(
+              context,
+              '/chat-room-screen',
+              arguments: {'roomId': roomId},
+            );
+          }
+        } else {
+          // Failed to join
+          setState(() {
+            _isLoading = false;
+            _errorMessage = chatProvider.errorMessage ?? 'ERROR: ROOM_NOT_FOUND';
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'ERROR: CONNECTION_FAILED';
+        });
       }
     }
   }

@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:sizer/sizer.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/app_export.dart';
+import '../../providers/chat_provider.dart';
+import '../../providers/app_state_provider.dart';
 import '../../widgets/matrix_rain_widget.dart';
 import '../../widgets/scan_lines_widget.dart';
 import '../../widgets/terminal_glow_widget.dart';
@@ -22,128 +25,76 @@ class ChatRoomListScreen extends StatefulWidget {
 class _ChatRoomListScreenState extends State<ChatRoomListScreen>
     with TickerProviderStateMixin {
   late TabController _tabController;
-  bool _isConnected = true;
-  bool _isLoading = false;
   String _searchQuery = '';
-  Timer? _connectionTimer;
   final TextEditingController _searchController = TextEditingController();
-
-  // Mock data for active chat rooms
-  final List<Map<String, dynamic>> _activeRooms = [
-    {
-      "id": "ALPHA7X9",
-      "participants": 12,
-      "lastActivity": "2m ago",
-      "isFull": false,
-      "maxCapacity": 50,
-    },
-    {
-      "id": "BETA4K2",
-      "participants": 8,
-      "lastActivity": "5m ago",
-      "isFull": false,
-      "maxCapacity": 25,
-    },
-    {
-      "id": "GAMMA1Z8",
-      "participants": 25,
-      "lastActivity": "1m ago",
-      "isFull": true,
-      "maxCapacity": 25,
-    },
-    {
-      "id": "DELTA9M3",
-      "participants": 3,
-      "lastActivity": "15m ago",
-      "isFull": false,
-      "maxCapacity": 30,
-    },
-    {
-      "id": "ECHO5N7",
-      "participants": 18,
-      "lastActivity": "8m ago",
-      "isFull": false,
-      "maxCapacity": 40,
-    },
-    {
-      "id": "FOXTROT2L6",
-      "participants": 6,
-      "lastActivity": "22m ago",
-      "isFull": false,
-      "maxCapacity": 20,
-    },
-  ];
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
-    _simulateConnectionStatus();
+
+    // Load rooms on init
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshRooms();
+    });
+
+    // Auto-refresh rooms every 5 seconds
+    _refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted && _searchQuery.isEmpty) {
+        _refreshRooms();
+      }
+    });
   }
 
   @override
   void dispose() {
     _tabController.dispose();
-    _connectionTimer?.cancel();
+    _refreshTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  void _simulateConnectionStatus() {
-    _connectionTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
-      if (mounted) {
-        setState(() {
-          _isConnected = !_isConnected;
-        });
-
-        // Auto-reconnect after 3 seconds if disconnected
-        if (!_isConnected) {
-          Timer(const Duration(seconds: 3), () {
-            if (mounted) {
-              setState(() {
-                _isConnected = true;
-              });
-            }
-          });
-        }
-      }
-    });
-  }
-
   Future<void> _refreshRooms() async {
-    setState(() {
-      _isLoading = true;
-    });
+    final chatProvider = Provider.of<ChatProvider>(context, listen: false);
 
-    // Simulate network delay
-    await Future.delayed(const Duration(seconds: 2));
-
-    if (mounted) {
-      setState(() {
-        _isLoading = false;
-      });
-    }
-  }
-
-  List<Map<String, dynamic>> get _filteredRooms {
     if (_searchQuery.isEmpty) {
-      return _activeRooms;
+      await chatProvider.loadRooms();
+    } else {
+      await chatProvider.searchRooms(_searchQuery);
     }
-    return _activeRooms.where((room) {
-      final roomId = (room['id'] as String).toLowerCase();
-      return roomId.contains(_searchQuery.toLowerCase());
-    }).toList();
   }
 
   void _onSearchChanged(String query) {
     setState(() {
       _searchQuery = query;
     });
+
+    // Debounce search
+    Future.delayed(const Duration(milliseconds: 500), () {
+      if (query == _searchQuery && mounted) {
+        _refreshRooms();
+      }
+    });
   }
 
-  void _joinRoom(String roomId) {
-    Navigator.pushNamed(context, '/chat-room-screen',
-        arguments: {'roomId': roomId});
+  Future<void> _joinRoom(String roomId) async {
+    final chatProvider = Provider.of<ChatProvider>(context, listen: false);
+
+    final success = await chatProvider.joinRoom(roomId);
+
+    if (success && mounted) {
+      Navigator.pushNamed(context, '/chat-room-screen',
+          arguments: {'roomId': roomId});
+    } else if (mounted && chatProvider.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('ERROR: ${chatProvider.errorMessage}'),
+          backgroundColor: AppTheme.backgroundTerminal,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   void _shareRoomId(String roomId) {
@@ -161,7 +112,7 @@ class _ChatRoomListScreenState extends State<ChatRoomListScreen>
     );
   }
 
-  void _showRoomInfo(Map<String, dynamic> room) {
+  void _showRoomInfo(room) {
     showDialog(
       context: context,
       builder: (context) => Dialog(
@@ -182,21 +133,21 @@ class _ChatRoomListScreenState extends State<ChatRoomListScreen>
               ),
               SizedBox(height: 2.h),
               Text(
-                'ID: ${room['id']}',
+                'ID: ${room.id ?? room['id']}',
                 style: AppTheme.terminalTheme.textTheme.bodyMedium,
               ),
               Text(
-                'PARTICIPANTS: ${room['participants']}/${room['maxCapacity']}',
+                'PARTICIPANTS: ${room.activeUsers ?? room['participants']}/${room.maxCapacity ?? room['maxCapacity']}',
                 style: AppTheme.terminalTheme.textTheme.bodyMedium,
               ),
               Text(
-                'LAST_ACTIVITY: ${room['lastActivity']}',
+                'CREATED: ${room.createdAt != null ? _formatTimestamp(room.createdAt) : room['lastActivity']}',
                 style: AppTheme.terminalTheme.textTheme.bodyMedium,
               ),
               Text(
-                'STATUS: ${room['isFull'] ? 'FULL' : 'AVAILABLE'}',
+                'STATUS: ${(room.isFull ?? room['isFull']) ? 'FULL' : 'AVAILABLE'}',
                 style: AppTheme.terminalTheme.textTheme.bodyMedium?.copyWith(
-                  color: room['isFull']
+                  color: (room.isFull ?? room['isFull'])
                       ? AppTheme.errorTerminal
                       : AppTheme.primaryTerminal,
                 ),
@@ -322,47 +273,100 @@ class _ChatRoomListScreenState extends State<ChatRoomListScreen>
   }
 
   Widget _buildRoomsTab() {
-    if (!_isConnected) {
-      return _buildDisconnectedState();
-    }
+    return Consumer2<ChatProvider, AppStateProvider>(
+      builder: (context, chatProvider, appState, child) {
+        final rooms = chatProvider.availableRooms;
+        final isConnected = appState.isConnected;
 
-    return Column(
-      children: [
-        // Search Bar
-        SearchBarWidget(
-          controller: _searchController,
-          onChanged: _onSearchChanged,
-        ),
+        if (!isConnected) {
+          return _buildDisconnectedState();
+        }
 
-        // Room List
-        Expanded(
-          child: _filteredRooms.isEmpty
-              ? EmptyStateWidget(
-                  onCreateRoom: _createNewRoom,
-                  onJoinRoom: _joinRoomModal,
-                )
-              : RefreshIndicator(
-                  onRefresh: _refreshRooms,
+        if (chatProvider.isLoading && rooms.isEmpty) {
+          return Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                CircularProgressIndicator(
                   color: AppTheme.primaryTerminal,
-                  backgroundColor: AppTheme.backgroundTerminal,
-                  child: ListView.separated(
-                    padding:
-                        EdgeInsets.symmetric(horizontal: 4.w, vertical: 2.h),
-                    itemCount: _filteredRooms.length,
-                    separatorBuilder: (context, index) => SizedBox(height: 1.h),
-                    itemBuilder: (context, index) {
-                      final room = _filteredRooms[index];
-                      return RoomListItemWidget(
-                        room: room,
-                        onTap: () => _joinRoom(room['id']),
-                        onLongPress: () => _showContextMenu(room),
-                      );
-                    },
-                  ),
                 ),
-        ),
-      ],
+                SizedBox(height: 2.h),
+                Text(
+                  'LOADING ROOMS...',
+                  style: AppTheme.terminalTextStyle,
+                ),
+              ],
+            ),
+          );
+        }
+
+        return Column(
+          children: [
+            // Search Bar
+            SearchBarWidget(
+              controller: _searchController,
+              onChanged: _onSearchChanged,
+            ),
+
+            // Room List
+            Expanded(
+              child: rooms.isEmpty
+                  ? EmptyStateWidget(
+                      onCreateRoom: _createNewRoom,
+                      onJoinRoom: _joinRoomModal,
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _refreshRooms,
+                      color: AppTheme.primaryTerminal,
+                      backgroundColor: AppTheme.backgroundTerminal,
+                      child: ListView.separated(
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 4.w, vertical: 2.h),
+                        itemCount: rooms.length,
+                        separatorBuilder: (context, index) =>
+                            SizedBox(height: 1.h),
+                        itemBuilder: (context, index) {
+                          final room = rooms[index];
+                          // Convert ChatRoom model to Map for backward compatibility with widget
+                          final roomMap = {
+                            'id': room.id,
+                            'participants': room.activeUsers,
+                            'maxCapacity': room.maxCapacity,
+                            'lastActivity': _formatTimeAgo(room.createdAt),
+                            'isFull': room.isFull,
+                          };
+                          return RoomListItemWidget(
+                            room: roomMap,
+                            onTap: () => _joinRoom(room.id),
+                            onLongPress: () => _showContextMenu(room),
+                          );
+                        },
+                      ),
+                    ),
+            ),
+          ],
+        );
+      },
     );
+  }
+
+  String _formatTimeAgo(DateTime dateTime) {
+    final now = DateTime.now();
+    final difference = now.difference(dateTime);
+
+    if (difference.inMinutes < 1) {
+      return 'just now';
+    } else if (difference.inMinutes < 60) {
+      return '${difference.inMinutes}m ago';
+    } else if (difference.inHours < 24) {
+      return '${difference.inHours}h ago';
+    } else {
+      return '${difference.inDays}d ago';
+    }
+  }
+
+  String _formatTimestamp(DateTime dateTime) {
+    return '${dateTime.hour.toString().padLeft(2, '0')}:${dateTime.minute.toString().padLeft(2, '0')} ${dateTime.day}/${dateTime.month}';
   }
 
   Widget _buildSettingsTab() {

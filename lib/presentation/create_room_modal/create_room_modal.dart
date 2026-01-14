@@ -3,8 +3,10 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:sizer/sizer.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/app_export.dart';
+import '../../providers/chat_provider.dart';
 import './widgets/room_capacity_selector_widget.dart';
 import './widgets/room_id_generator_widget.dart';
 import './widgets/timeout_selector_widget.dart';
@@ -94,23 +96,84 @@ class _CreateRoomModalState extends State<CreateRoomModal>
 
     _dotsAnimationController.repeat();
 
-    // Simulate room creation process
-    await Future.delayed(const Duration(seconds: 2));
+    try {
+      final chatProvider = Provider.of<ChatProvider>(context, listen: false);
 
-    _dotsAnimationController.stop();
+      // Convert timeout to seconds
+      final timeoutSeconds = _getTimeoutInSeconds(_selectedTimeout);
 
-    // Navigate to chat room screen with room details
-    if (mounted) {
-      Navigator.pushReplacementNamed(
-        context,
-        '/chat-room-screen',
-        arguments: {
-          'roomId': _generatedRoomId,
-          'description': _descriptionController.text.trim(),
-          'capacity': _selectedCapacity,
-          'timeout': _selectedTimeout,
-        },
+      // Create room via provider
+      final room = await chatProvider.createRoom(
+        name: _generatedRoomId,
+        maxCapacity: _selectedCapacity,
+        timeoutSeconds: timeoutSeconds,
       );
+
+      _dotsAnimationController.stop();
+
+      if (mounted && room != null) {
+        // Join the created room
+        final success = await chatProvider.joinRoom(room.id);
+
+        if (success && mounted) {
+          // Navigate to chat room screen
+          Navigator.pushReplacementNamed(
+            context,
+            '/chat-room-screen',
+            arguments: {
+              'roomId': room.id,
+            },
+          );
+        } else if (mounted) {
+          setState(() {
+            _isLoading = false;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('ERROR: ${chatProvider.errorMessage ?? "Failed to join room"}'),
+              backgroundColor: AppTheme.backgroundTerminal,
+            ),
+          );
+        }
+      } else if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('ERROR: ${chatProvider.errorMessage ?? "Failed to create room"}'),
+            backgroundColor: AppTheme.backgroundTerminal,
+          ),
+        );
+      }
+    } catch (e) {
+      _dotsAnimationController.stop();
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('ERROR: $e'),
+            backgroundColor: AppTheme.backgroundTerminal,
+          ),
+        );
+      }
+    }
+  }
+
+  int _getTimeoutInSeconds(String timeout) {
+    switch (timeout) {
+      case '30MIN':
+        return 1800; // 30 * 60
+      case '1HR':
+        return 3600; // 60 * 60
+      case '4HR':
+        return 14400; // 4 * 60 * 60
+      case '24HR':
+        return 86400; // 24 * 60 * 60
+      default:
+        return 3600; // Default to 1 hour
     }
   }
 
